@@ -9,9 +9,9 @@
   >
     <el-option
       v-for="opt in options"
-      :key="opt.value"
-      :label="opt.label"
-      :value="opt.value"
+      :key="opt.dictValue"
+      :label="opt.dictLabel"
+      :value="opt.dictValue"
     />
   </el-select>
 </template>

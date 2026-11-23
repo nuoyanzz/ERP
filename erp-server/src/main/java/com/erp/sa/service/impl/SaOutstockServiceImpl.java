@@ -91,7 +91,14 @@ public class SaOutstockServiceImpl extends ServiceImpl<SaOutstockMapper, SaOutst
                 .le(request.getEndDate() != null, SaOutstock::getOutstockDate, request.getEndDate())
                 .orderByDesc(SaOutstock::getOutstockDate)
                 .orderByDesc(SaOutstock::getId));
-        List<SaOutstockListVO> records = page.getRecords().stream().map(this::toListVO).collect(Collectors.toList());
+        // 批量加载关联数据，避免 N+1 查询
+        List<Long> customerIds = page.getRecords().stream().map(SaOutstock::getCustomerId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, MdCustomer> customerMap = customerIds.isEmpty() ? java.util.Collections.emptyMap() : customerMapper.selectBatchIds(customerIds).stream().collect(Collectors.toMap(MdCustomer::getId, Function.identity()));
+        List<Long> warehouseIds = page.getRecords().stream().map(SaOutstock::getWarehouseId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, MdWarehouse> warehouseMap = warehouseIds.isEmpty() ? java.util.Collections.emptyMap() : warehouseMapper.selectBatchIds(warehouseIds).stream().collect(Collectors.toMap(MdWarehouse::getId, Function.identity()));
+        List<Long> orderIds = page.getRecords().stream().map(SaOutstock::getOrderId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, SaOrder> orderMap = orderIds.isEmpty() ? java.util.Collections.emptyMap() : orderMapper.selectBatchIds(orderIds).stream().collect(Collectors.toMap(SaOrder::getId, Function.identity()));
+        List<SaOutstockListVO> records = page.getRecords().stream().map(i -> toListVO(i, customerMap, warehouseMap, orderMap)).collect(Collectors.toList());
         Page<SaOutstockListVO> voPage = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         voPage.setRecords(records);
         return PageResult.of(voPage);
@@ -247,7 +254,10 @@ public class SaOutstockServiceImpl extends ServiceImpl<SaOutstockMapper, SaOutst
                     entry.getQty(), TRAN_TYPE, outstock.getId(), outstock.getOutstockNo(), outstock.getOutstockDate(),
                     "销售出库");
             if (entry.getOrderEntryId() != null) {
-                orderEntryMapper.addDeliveredQty(entry.getOrderEntryId(), entry.getQty());
+                int updated = orderEntryMapper.addDeliveredQty(entry.getOrderEntryId(), entry.getQty());
+                if (updated == 0) {
+                    throw new BizException("出库数量超过订单可出库数量（并发超发），物料：" + material.getId());
+                }
             }
 
             // 收入端：价税分离
@@ -303,18 +313,16 @@ public class SaOutstockServiceImpl extends ServiceImpl<SaOutstockMapper, SaOutst
         arReceivableService.createFromOutstock(outstock.getCustomerId(), outstock.getId(),
                 outstock.getOutstockNo(), totalAmount, outstock.getOutstockDate(), outstock.getDeptId());
         refreshOrderStatus(outstock.getOrderId());
-        SaOutstock update = new SaOutstock();
-        update.setId(id);
-        update.setStatus(SaOutstock.STATUS_AUDITED);
-        update.setAuditBy(SecurityUtils.getCurrentUserId());
-        update.setAuditTime(LocalDateTime.now());
-        update.setVoucherStatus(SaOutstock.VOUCHER_STATUS_DONE);
-        update.setVoucherId(voucherId);
-        update.setTotalCost(totalCost);
-        update.setTotalAmount(totalAmount);
-        update.setNetAmount(totalNetAmount);
-        update.setTaxAmount(totalTax);
-        this.updateById(update);
+        // 条件更新：只有从 DRAFT 改为 AUDITED 的那一次才生效，
+        // 阻止并发请求重复过账（重复扣库存、重复生成凭证）。
+        int rows = baseMapper.markAuditedIfStatus(id,
+                SaOutstock.STATUS_DRAFT, SaOutstock.STATUS_AUDITED,
+                SecurityUtils.getCurrentUserId(), LocalDateTime.now(),
+                SaOutstock.VOUCHER_STATUS_DONE, voucherId,
+                totalCost, totalAmount, totalNetAmount, totalTax);
+        if (rows == 0) {
+            throw new BizException("出库单已被他人审核或状态已变更");
+        }
     }
 
     /**
@@ -523,19 +531,19 @@ public class SaOutstockServiceImpl extends ServiceImpl<SaOutstockMapper, SaOutst
         return serialNoGenerator.next("XC", outstockDate.format(MONTH_FORMATTER));
     }
 
-    private SaOutstockListVO toListVO(SaOutstock outstock) {
+    private SaOutstockListVO toListVO(SaOutstock outstock, Map<Long, MdCustomer> customerMap, Map<Long, MdWarehouse> warehouseMap, Map<Long, SaOrder> orderMap) {
         SaOutstockListVO vo = new SaOutstockListVO();
         BeanUtils.copyProperties(outstock, vo);
-        MdCustomer customer = customerMapper.selectById(outstock.getCustomerId());
+        MdCustomer customer = customerMap.get(outstock.getCustomerId());
         if (customer != null) {
             vo.setCustomerName(customer.getCustomerName());
         }
-        MdWarehouse warehouse = warehouseMapper.selectById(outstock.getWarehouseId());
+        MdWarehouse warehouse = warehouseMap.get(outstock.getWarehouseId());
         if (warehouse != null) {
             vo.setWarehouseName(warehouse.getWarehouseName());
         }
         if (outstock.getOrderId() != null) {
-            SaOrder order = orderMapper.selectById(outstock.getOrderId());
+            SaOrder order = orderMap.get(outstock.getOrderId());
             if (order != null) {
                 vo.setOrderNo(order.getOrderNo());
             }

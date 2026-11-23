@@ -77,7 +77,8 @@
           <el-input v-model="editing.username" :disabled="!!editing.id" placeholder="字母/数字/下划线" />
         </el-form-item>
         <el-form-item v-if="!editing.id" label="密码" prop="password">
-          <el-input v-model="editing.password" placeholder="留空则使用默认密码 123456" />
+          <el-input v-model="editing.password" type="password" show-password
+            placeholder="8-20 位，需包含字母与数字" />
         </el-form-item>
         <el-form-item label="昵称" prop="nickname">
           <el-input v-model="editing.nickname" />
@@ -120,7 +121,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
-import { Search, Reset, Plus, Delete } from '@element-plus/icons-vue'
+import { Search, Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { userApi, type RoleVO, type UserVO } from '@/api/system'
 
 const loading = ref(false)
@@ -228,12 +229,14 @@ const handleBatchDelete = () => {
 }
 
 const handleResetPassword = (row: UserVO) => {
-  ElMessageBox.confirm(`确认将用户「${row.username}」的密码重置为 123456？`, '提示', { type: 'warning' }).then(
-    async () => {
-      await userApi.resetPassword(row.id)
-      ElMessage.success('密码已重置')
-    }
-  )
+  ElMessageBox.prompt(`为「${row.username}」设置新密码（8-20 位，含字母与数字）`, '重置密码', {
+    inputType: 'password',
+    inputPattern: /^(?=.*[A-Za-z])(?=.*\d).{8,20}$/,
+    inputErrorMessage: '需为 8-20 位且同时包含字母与数字'
+  }).then(async ({ value }) => {
+    await userApi.resetPassword(row.id, value)
+    ElMessage.success('密码已重置')
+  })
 }
 
 const handleAssignRoles = async (row: UserVO) => {

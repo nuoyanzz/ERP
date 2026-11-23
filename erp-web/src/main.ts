@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
@@ -21,7 +21,7 @@ app.directive('perms', permsDirective)
 
 app.config.errorHandler = (err, _vm, info) => {
   console.error('[Vue Error]', info, err)
-  ElementPlus.ElMessage.error('页面渲染出错：' + (err instanceof Error ? err.message : String(err)))
+  ElMessage.error('页面渲染出错：' + (err instanceof Error ? err.message : String(err)))
 }
 
 router.onError((error) => {
@@ -30,7 +30,7 @@ router.onError((error) => {
     window.location.reload()
     return
   }
-  ElementPlus.ElMessage.error('页面加载失败：' + error.message)
+  ElMessage.error('页面加载失败：' + error.message)
 })
 
 app.use(createPinia())

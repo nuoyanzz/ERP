@@ -251,19 +251,16 @@ public class PmFinishServiceImpl extends ServiceImpl<PmFinishMapper, PmFinish> i
                     "完工入库(人工制造费用) " + finish.getFinishNo(), conversionLines);
         }
 
-        PmFinish update = new PmFinish();
-        update.setId(id);
-        update.setStatus(PmFinish.STATUS_AUDITED);
-        update.setCostAmount(totalCost);
-        update.setMaterialCost(materialCost);
-        update.setLaborCost(laborCost);
-        update.setOverheadCost(overheadCost);
-        update.setUnitCost(unitCost);
-        update.setVoucherId(materialVoucherId);
-        update.setCostVoucherId(conversionVoucherId);
-        update.setAuditBy(SecurityUtils.getCurrentUserId());
-        update.setAuditTime(LocalDateTime.now());
-        this.updateById(update);
+        // 条件更新：只有从 DRAFT 改为 AUDITED 的那一次才生效，
+        // 阻止并发请求重复过账（重复结转成本、重复生成凭证）。
+        int rows = baseMapper.markAuditedIfStatus(id,
+                PmFinish.STATUS_DRAFT, PmFinish.STATUS_AUDITED,
+                totalCost, materialCost, laborCost, overheadCost, unitCost,
+                materialVoucherId, conversionVoucherId,
+                SecurityUtils.getCurrentUserId(), LocalDateTime.now());
+        if (rows == 0) {
+            throw new BizException("完工入库单已被他人审核或状态已变更");
+        }
 
         moMapper.addProducedQty(mo.getId(), finish.getQty());
         PmMo produced = moMapper.selectById(mo.getId());

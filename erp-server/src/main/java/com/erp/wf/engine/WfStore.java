@@ -48,6 +48,14 @@ public interface WfStore {
     void updateTask(WfTask task);
 
     /**
+     * 条件更新任务状态：仅当任务仍处于 {@code fromStatus} 时才改为 {@code toStatus}。
+     * <p>
+     * 返回 1 = 抢占成功，0 = 任务已被他人处理。这是防止并发审批重复推进流程的关键——
+     * 两个事务可能同时读到 PENDING 任务然后各自推进一次流程。
+     */
+    int updateTaskIfPending(WfTask task, int fromStatus, int toStatus);
+
+    /**
      * 查询实例下的全部任务，按 ID 升序。
      */
     List<WfTask> listTasks(Long instanceId);

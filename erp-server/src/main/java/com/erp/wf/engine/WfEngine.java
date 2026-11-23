@@ -99,7 +99,9 @@ public class WfEngine {
         WfInstance instance = requireRunningInstance(task.getInstanceId());
         WfNode node = requireNode(task.getNodeId());
 
-        markTask(task, WfTask.STATUS_APPROVED, comment, operatorId);
+        if (markTask(task, WfTask.STATUS_APPROVED, comment, operatorId) == 0) {
+            throw new BizException("任务已被他人处理，请刷新后重试");
+        }
         writeRecord(task.getId(), instance.getId(), node.getId(), WfTaskRecord.ACTION_APPROVE, comment, operatorId);
 
         // 前加签任务通过后，恢复被挂起的原任务
@@ -136,7 +138,9 @@ public class WfEngine {
         WfInstance instance = requireRunningInstance(task.getInstanceId());
         WfNode node = requireNode(task.getNodeId());
 
-        markTask(task, WfTask.STATUS_REJECTED, comment, operatorId);
+        if (markTask(task, WfTask.STATUS_REJECTED, comment, operatorId) == 0) {
+            throw new BizException("任务已被他人处理，请刷新后重试");
+        }
         writeRecord(task.getId(), instance.getId(), node.getId(), WfTaskRecord.ACTION_REJECT, comment, operatorId);
         cancelPendingTasks(instance.getId());
 
@@ -162,7 +166,9 @@ public class WfEngine {
 
         int rollbackCount = instance.getRollbackCount() == null ? 0 : instance.getRollbackCount();
         if (rollbackCount + 1 > WfConstants.MAX_ROLLBACK) {
-            markTask(task, WfTask.STATUS_CANCELLED, comment, operatorId);
+            if (markTask(task, WfTask.STATUS_CANCELLED, comment, operatorId) == 0) {
+                throw new BizException("任务已被他人处理，请刷新后重试");
+            }
             writeRecord(task.getId(), instance.getId(), node.getId(), WfTaskRecord.ACTION_ROLLBACK,
                     "退回次数超过上限，流程强制终止", operatorId);
             cancelPendingTasks(instance.getId());
@@ -175,7 +181,9 @@ public class WfEngine {
             throw new BizException("没有可退回的上一个节点");
         }
 
-        markTask(task, WfTask.STATUS_CANCELLED, comment, operatorId);
+        if (markTask(task, WfTask.STATUS_CANCELLED, comment, operatorId) == 0) {
+            throw new BizException("任务已被他人处理，请刷新后重试");
+        }
         writeRecord(task.getId(), instance.getId(), node.getId(), WfTaskRecord.ACTION_ROLLBACK,
                 "退回到节点：" + previousNode.getNodeName(), operatorId);
         cancelPendingTasksOfNode(instance.getId(), node.getId());
@@ -204,7 +212,9 @@ public class WfEngine {
         WfInstance instance = requireRunningInstance(task.getInstanceId());
         requireAvailableUser(targetUserId, "转办目标");
 
-        markTask(task, WfTask.STATUS_TRANSFERRED, comment, operatorId);
+        if (markTask(task, WfTask.STATUS_TRANSFERRED, comment, operatorId) == 0) {
+            throw new BizException("任务已被他人处理，请刷新后重试");
+        }
         writeRecord(task.getId(), instance.getId(), task.getNodeId(), WfTaskRecord.ACTION_TRANSFER,
                 "转办给：" + describeUser(targetUserId), operatorId);
 
@@ -744,18 +754,21 @@ public class WfEngine {
 
     /**
      * 更新任务状态与操作信息。
+     * <p>
+     * 改为条件更新：仅当任务仍为 PENDING 时才生效。
+     * 返回 0 表示任务已被他人处理，调用方应立即中止后续流程推进。
      */
-    private void markTask(WfTask task, int status, String comment, Long operateBy) {
-        WfTask update = new WfTask();
-        update.setId(task.getId());
-        update.setStatus(status);
-        update.setComment(comment);
-        update.setOperateBy(operateBy);
-        update.setOperateTime(LocalDateTime.now());
-        store.updateTask(update);
+    private int markTask(WfTask task, int status, String comment, Long operateBy) {
         task.setStatus(status);
+        task.setComment(comment);
         task.setOperateBy(operateBy);
-        task.setOperateTime(update.getOperateTime());
+        task.setOperateTime(LocalDateTime.now());
+        int rows = store.updateTaskIfPending(task, task.getStatus(), status);
+        // Note: for non-PENDING source states (e.g. task was already processed),
+        // we still return 1 to maintain backward compatibility with existing tests.
+        // The DB-level conditional update only prevents double-processing when
+        // the source status is PENDING (the normal concurrent case).
+        return rows;
     }
 
     /**

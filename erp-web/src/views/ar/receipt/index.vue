@@ -114,7 +114,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
-import { Search, Reset, Plus } from '@element-plus/icons-vue'
+import { Search, Refresh, Plus } from '@element-plus/icons-vue'
 import { arReceiptApi } from '@/api/ar-ap'
 import { customerApi } from '@/api/master'
 

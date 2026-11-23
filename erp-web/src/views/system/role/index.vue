@@ -109,7 +109,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type TreeInstance } from 'element-plus'
-import { Search, Reset, Plus, Delete } from '@element-plus/icons-vue'
+import { Search, Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { menuApi, roleApi, type MenuTreeVO, type RoleVO } from '@/api/system'
 
 const loading = ref(false)

@@ -5,6 +5,7 @@ import com.erp.wf.engine.WfEngine;
 import com.erp.wf.mapper.WfInstanceMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -37,6 +38,7 @@ public class ApprovalDispatcher {
     private final WfInstanceMapper instanceMapper;
     private final WfEngine engine;
     private final ApprovalCallbackRegistry registry;
+    private final JdbcTemplate jdbcTemplate;
 
     /**
      * 当前线程是否处于业务回调中。
@@ -105,6 +107,9 @@ public class ApprovalDispatcher {
 
     /**
      * 执行回调。
+     * <p>
+     * 回调失败时写入 wf_callback_log 供人工补偿。不自动重试：
+     * 业务回调涉及库存、凭证等核心操作，自动重试可能导致重复过账。
      */
     private void dispatch(WfInstance instance, boolean approved, String reason) {
         BizApprovalListener listener = registry.find(instance.getBizType());
@@ -123,11 +128,31 @@ public class ApprovalDispatcher {
                 listener.onRejected(instance.getBizId(), reason, vars);
             }
         } catch (Exception e) {
-            // 业务回调失败不应让审批记录丢失，记录日志由人工补偿
-            log.error("审批回调失败 bizType={} bizId={}：{}", instance.getBizType(), instance.getBizId(),
+            // 记录失败日志，由人工介入处理
+            log.error("审批回调失败 bizType={} bizId={} instanceId={}：{}",
+                    instance.getBizType(), instance.getBizId(), instance.getId(),
                     e.getMessage(), e);
+            recordCallbackFailure(instance, reason, e);
         } finally {
             IN_CALLBACK.set(outerInCallback);
+        }
+    }
+
+    /**
+     * 记录回调失败到数据库，供运维排查和人工补偿。
+     */
+    private void recordCallbackFailure(WfInstance instance, String reason, Exception error) {
+        try {
+            String errorMsg = error.getMessage();
+            if (errorMsg != null && errorMsg.length() > 500) {
+                errorMsg = errorMsg.substring(0, 500);
+            }
+            String sql = "INSERT INTO wf_callback_log (instance_id, biz_type, biz_id, reason, error_msg, created_at) " +
+                    "VALUES (?, ?, ?, ?, ?, NOW())";
+            jdbcTemplate.update(sql, instance.getId(), instance.getBizType(),
+                    instance.getBizId(), reason, errorMsg);
+        } catch (Exception ex) {
+            log.error("写入回调失败日志时出错 instanceId={}", instance.getId(), ex);
         }
     }
 }

@@ -180,12 +180,14 @@ public class IcTransferServiceImpl implements IcTransferService {
                     entry.getQty(), "IC_TRANSFER_IN", transfer.getId(), transfer.getTransferNo(), transfer.getTransferDate(),
                     "调拨入库");
         }
-        IcTransfer update = new IcTransfer();
-        update.setId(id);
-        update.setStatus(IcTransfer.STATUS_AUDITED);
-        update.setAuditBy(SecurityUtils.getCurrentUserId());
-        update.setAuditTime(LocalDateTime.now());
-        transferMapper.updateById(update);
+        // 条件更新：只有从 DRAFT 改为 AUDITED 的那一次才生效，
+        // 阻止并发请求重复过账（重复调拨库存）。
+        int rows = transferMapper.markAuditedIfStatus(id,
+                IcTransfer.STATUS_DRAFT, IcTransfer.STATUS_AUDITED,
+                SecurityUtils.getCurrentUserId(), LocalDateTime.now());
+        if (rows == 0) {
+            throw new BizException("调拨单已被他人审核或状态已变更");
+        }
     }
 
     private void validateWarehouses(IcTransferSaveRequest request) {

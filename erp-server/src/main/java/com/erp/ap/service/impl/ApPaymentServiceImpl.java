@@ -89,6 +89,9 @@ public class ApPaymentServiceImpl extends ServiceImpl<ApPaymentMapper, ApPayment
         if (supplier == null) {
             throw new BizException("供应商不存在");
         }
+        if (request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BizException("付款金额必须大于 0");
+        }
         ApPayment payment = new ApPayment();
         payment.setPaymentNo(nextNo(request.getPaymentDate()));
         payment.setSupplierId(request.getSupplierId());
@@ -169,13 +172,19 @@ public class ApPaymentServiceImpl extends ServiceImpl<ApPaymentMapper, ApPayment
             verify.setPayableId(payable.getId());
             verify.setAmount(allocate);
             verifies.add(verify);
-            ApPayable update = new ApPayable();
-            update.setId(payable.getId());
-            update.setPaidAmount(payable.getPaidAmount().add(allocate));
-            if (update.getPaidAmount().compareTo(payable.getAmount()) >= 0) {
-                update.setStatus(ApPayable.STATUS_CLEARED);
+            // 原子增加已核销金额：防止并发核销丢失更新
+            int updated = payableMapper.addPaidAmount(payable.getId(), allocate);
+            if (updated == 0) {
+                throw new BizException("应付款已被并发核销，请刷新后重试");
             }
-            payableMapper.updateById(update);
+            // 检查是否已核销完毕
+            ApPayable check = payableMapper.selectById(payable.getId());
+            if (check.getPaidAmount().compareTo(check.getAmount()) >= 0) {
+                ApPayable statusUpdate = new ApPayable();
+                statusUpdate.setId(payable.getId());
+                statusUpdate.setStatus(ApPayable.STATUS_CLEARED);
+                payableMapper.updateById(statusUpdate);
+            }
             remaining = remaining.subtract(allocate);
         }
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {

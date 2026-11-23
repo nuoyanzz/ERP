@@ -30,13 +30,11 @@
 
 凭证与业务单据一一对应，价税分离后的借贷分录在此集中呈现。
 
-![记账凭证](docs/images/03-voucher.png)
+> 截图待补：`docs/images/03-voucher.png`、`04-stock.png`、`05-trial-balance.png`、`06-opening-balance.png` 当前均为同一张占位图。
 
 ### 即时库存
 
 按物料 × 仓库 × 批次维护现存量、锁存量与可用量，移动加权平均成本实时结转。
-
-![即时库存](docs/images/04-stock.png)
 
 ### 财务报表
 
@@ -48,13 +46,9 @@
 
 按会计期间生成期初、本期发生额与期末余额，校验借贷是否平衡。
 
-![试算平衡](docs/images/05-trial-balance.png)
-
 ### 期初余额
 
 承接存量账套的入口，支持导入与借贷平衡校验。
-
-![期初余额](docs/images/06-opening-balance.png)
 
 ### 工作流待办
 
@@ -184,10 +178,16 @@ export JWT_SECRET='至少 32 字节的随机密钥'
 
 ```bash
 cd erp-server
+export DB_PASSWORD='...' ERP_ADMIN_PASSWORD='...' JWT_SECRET='至少 32 字节的随机密钥'
 bash tools/verify.sh
 ```
 
-脚本依次完成：停止应用 → 重新打包 → 重置数据库并按序执行所有 SQL → 校验实体与表结构一致性 → 启动应用 → 运行全部五层业务验证（接口巡检、写路径与业务规则、数据权限隔离、业务链路、工作流），共 331 项断言。
+脚本依次完成：停止应用 → 重新打包 → 重置数据库并按序执行所有 SQL → 校验实体与表结构一致性 → 启动应用 → 运行端到端业务验证。
+
+验证全部五层（接口巡检、写路径与业务规则、数据权限隔离、业务链路、工作流）用 `bash tools/verify-all.sh`。
+
+> 两个脚本都不再内置口令回退值，缺少上述任一环境变量会直接退出——否则脚本会在本地库里
+> 建出一个口令公开可知的管理员账号。
 
 单独验证工作流审批链路（条件分支、多级审批、驳回）：
 
@@ -308,6 +308,8 @@ Controller 方法用 `@RequiresPermission("模块:资源:动作")` 声明，权�
 
 **关键设计**：审核逻辑只有一份。业务审核方法开头调用 `approvalGate.tryStart()`，若该业务类型配置了审批流则直接返回，审批通过后由 `ApprovalDispatcher` 回调再次调用同一方法——此时 `ApprovalDispatcher.inCallback()` 为真，不会重复发起流程。
 
+**并发保护**：所有审核方法采用「条件更新」而非「读后写」——`UPDATE ... WHERE status = DRAFT` 返回 0 表示已被他人审核，调用方中止。工作流任务同理（`WHERE status = PENDING`），防止并发审批重复推进流程。超收超发校验使用 `WHERE received_qty + ? <= qty` 原子条件，核销金额用 `SET received_amount = received_amount + ?` 原子递增。回调失败写入 `wf_callback_log` 供人工补偿。
+
 条件分支用表达式求值，语法示例：
 
 ```
@@ -324,13 +326,31 @@ type == '采购' && dept == 96013
 | 操作 | 同意 / 驳回 / 退回上一节点 / 转办 / 加签 / 撤回 |
 | 超时提醒 | 节点可配置 `timeout_hours`，定时任务扫描并提醒 |
 
-已接入审批流的业务：采购订单、销售订单、采购入库、销售出库、库存盘点、库存调拨、生产订单、生产领料。
+已接入审批流的业务（业务审核方法里调用 `approvalGate.tryStart` 的位置）：
+采购订单、销售订单、库存盘点、库存调拨、生产订单、生产领料。
+
+> 采购入库、销售出库暂未接入审批流——它们的审核会直接改动库存与总账，
+> 接入前需要先确认审批回调与凭证生成的先后顺序。
 
 ---
 
 ## 三、验证工具
 
-`erp-server/src/test/java/com/erp/tools/` 下提供四个开发期工具，都可直接运行：
+`erp-server/src/test/java/com/erp/tools/` 下的工具，都可直接运行。
+
+### 一键跑全部五层验证
+
+```bash
+cd erp-server
+export DB_PASSWORD='...' ERP_ADMIN_PASSWORD='...' JWT_SECRET='至少 32 字节的随机密钥'
+bash tools/verify-all.sh
+```
+
+依次执行：接口巡检（含越权与未认证拦截）、写路径与业务规则、数据权限隔离、业务链路、工作流审批。
+`tools/verify.sh` 是其中的「重置库 + 跑 E2ETest」子集，适合只验证主链路时用。
+
+> 两个脚本都不再内置口令回退值，缺少上述任一环境变量会直接退出——否则脚本会在本地库里
+> 建出一个口令公开可知的管理员账号。
 
 ### E2ETest — 端到端业务流程验证
 
@@ -380,7 +400,7 @@ java -cp ... com.erp.tools.DbInspect <url> <user> <pass> "SELECT ..." "SELECT ..
 
 ```bash
 cd erp-server
-mvn test          # 74 个单元测试
+mvn test          # 101 个单元测试
 ```
 
 覆盖表达式引擎、价税分离、薪资个税计算、工作流引擎与审批人解析。

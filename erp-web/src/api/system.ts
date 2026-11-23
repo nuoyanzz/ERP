@@ -53,11 +53,16 @@ export const userApi = {
   create: (data: any) => request.post<any, number>('/sys/user', data),
   update: (data: any) => request.put<any, void>('/sys/user', data),
   remove: (id: number) => request.delete<any, void>(`/sys/user/${id}`),
+  // 后端用 DELETE /sys/user 接收 id 数组做批量删除，之前前端没封装，页面点了会报错
+  batchRemove: (ids: number[]) => request.delete<any, void>('/sys/user', { data: ids }),
   changePassword: (id: number, oldPassword: string, newPassword: string) =>
     request.put<any, void>(`/sys/user/${id}/password`, { oldPassword, newPassword }),
-  resetPassword: (id: number) => request.put<any, void>(`/sys/user/${id}/reset-password`),
+  resetPassword: (id: number, password: string) =>
+    request.put<any, void>(`/sys/user/${id}/reset-password`, { password }),
   assignRoles: (id: number, roleIds: number[]) =>
     request.put<any, void>(`/sys/user/${id}/roles`, roleIds),
+  // 页面里调用的是 userApi.roles()，与这里导出的 availableRoles 名字不一致
+  roles: () => request.get<any, RoleVO[]>('/sys/user/roles'),
   availableRoles: () => request.get<any, RoleVO[]>('/sys/user/roles')
 }
 
@@ -68,6 +73,8 @@ export const roleApi = {
   create: (data: any) => request.post<any, number>('/sys/role', data),
   update: (data: any) => request.put<any, void>('/sys/role', data),
   remove: (id: number) => request.delete<any, void>(`/sys/role/${id}`),
+  // 后端 DELETE /sys/role 接收 id 数组，前端此前未封装
+  batchRemove: (ids: number[]) => request.delete<any, void>('/sys/role', { data: ids }),
   assignMenus: (id: number, menuIds: number[]) =>
     request.put<any, void>(`/sys/role/${id}/menus`, menuIds)
 }

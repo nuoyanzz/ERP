@@ -160,7 +160,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
-import { Search, Reset, Plus } from '@element-plus/icons-vue'
+import { Search, Refresh, Plus } from '@element-plus/icons-vue'
 import { paOrderApi } from '@/api/purchase'
 import { materialApi, supplierApi } from '@/api/master'
 import DictSelect from '@/components/DictSelect.vue'
@@ -299,7 +299,8 @@ const handleAudit = (row: any) => {
 
 const handleClose = (row: any) => {
   ElMessageBox.confirm(`确认关闭采购订单「${row.orderNo}」？`, '关闭订单', { type: 'warning' }).then(async () => {
-    await paOrderApi.close(row.id, { closeReason: '手工关闭' })
+    // close(id, closeReason) 第二参数是字符串，不是 { closeReason } 对象
+    await paOrderApi.close(row.id, '手工关闭')
     ElMessage.success('关闭成功')
     loadData()
   })

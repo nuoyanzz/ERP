@@ -710,6 +710,17 @@ CREATE TABLE IF NOT EXISTS wf_task (
     update_by      BIGINT,
     deleted        SMALLINT     NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 审批回调失败日志，供人工补偿
+CREATE TABLE IF NOT EXISTS wf_callback_log (
+    id          BIGINT PRIMARY KEY AUTO_INCREMENT,
+    instance_id BIGINT       NOT NULL,
+    biz_type    VARCHAR(50)  NOT NULL,
+    biz_id      BIGINT       NOT NULL,
+    reason      VARCHAR(500),
+    error_msg   VARCHAR(500),
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 CALL erp_add_index('wf_task', 'idx_wf_task_instance', 'instance_id');
 CALL erp_add_index('wf_task', 'idx_wf_task_assignee', 'assignee_id, status');
 CREATE TABLE IF NOT EXISTS ar_receivable (

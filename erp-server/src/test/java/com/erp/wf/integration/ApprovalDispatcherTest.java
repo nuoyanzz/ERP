@@ -150,7 +150,7 @@ class ApprovalDispatcherTest {
             return instance;
         });
         when(engine.loadVariables(any())).thenReturn(Map.of());
-        return new ApprovalDispatcher(instanceMapper, engine, registry);
+        return new ApprovalDispatcher(instanceMapper, engine, registry, null); // JdbcTemplate mock is null for unit tests
     }
 
     private WfInstance instance(Long id, int status) {

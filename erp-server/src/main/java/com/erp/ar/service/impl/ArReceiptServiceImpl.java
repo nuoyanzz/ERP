@@ -88,6 +88,9 @@ public class ArReceiptServiceImpl extends ServiceImpl<ArReceiptMapper, ArReceipt
         if (customer == null) {
             throw new BizException("客户不存在");
         }
+        if (request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BizException("收款金额必须大于 0");
+        }
         ArReceipt receipt = new ArReceipt();
         receipt.setReceiptNo(nextNo(request.getReceiptDate()));
         receipt.setCustomerId(request.getCustomerId());
@@ -168,13 +171,19 @@ public class ArReceiptServiceImpl extends ServiceImpl<ArReceiptMapper, ArReceipt
             verify.setReceivableId(receivable.getId());
             verify.setAmount(allocate);
             verifies.add(verify);
-            ArReceivable update = new ArReceivable();
-            update.setId(receivable.getId());
-            update.setReceivedAmount(receivable.getReceivedAmount().add(allocate));
-            if (update.getReceivedAmount().compareTo(receivable.getAmount()) >= 0) {
-                update.setStatus(ArReceivable.STATUS_CLEARED);
+            // 原子增加已核销金额：防止并发核销丢失更新
+            int updated = receivableMapper.addReceivedAmount(receivable.getId(), allocate);
+            if (updated == 0) {
+                throw new BizException("应收款已被并发核销，请刷新后重试");
             }
-            receivableMapper.updateById(update);
+            // 检查是否已核销完毕
+            ArReceivable check = receivableMapper.selectById(receivable.getId());
+            if (check.getReceivedAmount().compareTo(check.getAmount()) >= 0) {
+                ArReceivable statusUpdate = new ArReceivable();
+                statusUpdate.setId(receivable.getId());
+                statusUpdate.setStatus(ArReceivable.STATUS_CLEARED);
+                receivableMapper.updateById(statusUpdate);
+            }
             remaining = remaining.subtract(allocate);
         }
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {

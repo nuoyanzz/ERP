@@ -93,7 +93,14 @@ public class PaInstockServiceImpl extends ServiceImpl<PaInstockMapper, PaInstock
                 .le(request.getEndDate() != null, PaInstock::getInstockDate, request.getEndDate())
                 .orderByDesc(PaInstock::getInstockDate)
                 .orderByDesc(PaInstock::getId));
-        List<PaInstockListVO> records = page.getRecords().stream().map(this::toListVO).collect(Collectors.toList());
+        // 批量加载关联数据，避免 N+1 查询
+        List<Long> supplierIds = page.getRecords().stream().map(PaInstock::getSupplierId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, MdSupplier> supplierMap = supplierIds.isEmpty() ? java.util.Collections.emptyMap() : supplierMapper.selectBatchIds(supplierIds).stream().collect(Collectors.toMap(MdSupplier::getId, Function.identity()));
+        List<Long> warehouseIds = page.getRecords().stream().map(PaInstock::getWarehouseId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, MdWarehouse> warehouseMap = warehouseIds.isEmpty() ? java.util.Collections.emptyMap() : warehouseMapper.selectBatchIds(warehouseIds).stream().collect(Collectors.toMap(MdWarehouse::getId, Function.identity()));
+        List<Long> orderIds = page.getRecords().stream().map(PaInstock::getOrderId).filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, PaOrder> orderMap = orderIds.isEmpty() ? java.util.Collections.emptyMap() : orderMapper.selectBatchIds(orderIds).stream().collect(Collectors.toMap(PaOrder::getId, Function.identity()));
+        List<PaInstockListVO> records = page.getRecords().stream().map(i -> toListVO(i, supplierMap, warehouseMap, orderMap)).collect(Collectors.toList());
         Page<PaInstockListVO> voPage = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         voPage.setRecords(records);
         return PageResult.of(voPage);
@@ -240,7 +247,10 @@ public class PaInstockServiceImpl extends ServiceImpl<PaInstockMapper, PaInstock
                     entry.getQty(), TRAN_TYPE, instock.getId(), instock.getInstockNo(), instock.getInstockDate(),
                     "采购入库");
             if (entry.getOrderEntryId() != null) {
-                orderEntryMapper.addReceivedQty(entry.getOrderEntryId(), entry.getQty());
+                int updated = orderEntryMapper.addReceivedQty(entry.getOrderEntryId(), entry.getQty());
+                if (updated == 0) {
+                    throw new BizException("入库数量超过订单可入库数量（并发超收），物料：" + material.getId());
+                }
             }
 
             // 价税分离：存货成本按不含税金额入账，进项税额单独列示
@@ -284,17 +294,18 @@ public class PaInstockServiceImpl extends ServiceImpl<PaInstockMapper, PaInstock
         apPayableService.createFromInstock(instock.getSupplierId(), instock.getId(),
                 instock.getInstockNo(), totalAmount, instock.getInstockDate(), instock.getDeptId());
         refreshOrderStatus(instock.getOrderId());
-        PaInstock update = new PaInstock();
-        update.setId(id);
-        update.setStatus(PaInstock.STATUS_AUDITED);
-        update.setAuditBy(SecurityUtils.getCurrentUserId());
-        update.setAuditTime(LocalDateTime.now());
-        update.setVoucherStatus(PaInstock.VOUCHER_STATUS_DONE);
-        update.setVoucherId(voucherId);
-        update.setTotalAmount(totalAmount);
-        update.setTotalCost(totalNetAmount);
-        update.setTaxAmount(totalTax);
-        this.updateById(update);
+        // 条件更新：只有从 DRAFT 改为 AUDITED 的那一次才生效，
+        // 阻止并发请求重复过账（重复加库存、重复生成凭证）。
+        // 条件更新：只有从 DRAFT 改为 AUDITED 的那一次才生效，
+        // 阻止并发请求重复过账（重复加库存、重复生成凭证）。
+        int rows = baseMapper.markAuditedIfStatus(id,
+                PaInstock.STATUS_DRAFT, PaInstock.STATUS_AUDITED,
+                SecurityUtils.getCurrentUserId(), LocalDateTime.now(),
+                PaInstock.VOUCHER_STATUS_DONE, voucherId,
+                totalAmount, totalNetAmount, totalTax);
+        if (rows == 0) {
+            throw new BizException("入库单已被他人审核或状态已变更");
+        }
     }
 
     /**
@@ -512,19 +523,19 @@ public class PaInstockServiceImpl extends ServiceImpl<PaInstockMapper, PaInstock
         return serialNoGenerator.next("CR", instockDate.format(MONTH_FORMATTER));
     }
 
-    private PaInstockListVO toListVO(PaInstock instock) {
+    private PaInstockListVO toListVO(PaInstock instock, Map<Long, MdSupplier> supplierMap, Map<Long, MdWarehouse> warehouseMap, Map<Long, PaOrder> orderMap) {
         PaInstockListVO vo = new PaInstockListVO();
         BeanUtils.copyProperties(instock, vo);
-        MdSupplier supplier = supplierMapper.selectById(instock.getSupplierId());
+        MdSupplier supplier = supplierMap.get(instock.getSupplierId());
         if (supplier != null) {
             vo.setSupplierName(supplier.getSupplierName());
         }
-        MdWarehouse warehouse = warehouseMapper.selectById(instock.getWarehouseId());
+        MdWarehouse warehouse = warehouseMap.get(instock.getWarehouseId());
         if (warehouse != null) {
             vo.setWarehouseName(warehouse.getWarehouseName());
         }
         if (instock.getOrderId() != null) {
-            PaOrder order = orderMapper.selectById(instock.getOrderId());
+            PaOrder order = orderMap.get(instock.getOrderId());
             if (order != null) {
                 vo.setOrderNo(order.getOrderNo());
             }

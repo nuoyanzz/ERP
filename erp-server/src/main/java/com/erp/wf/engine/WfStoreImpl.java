@@ -84,6 +84,12 @@ public class WfStoreImpl implements WfStore {
     }
 
     @Override
+    public int updateTaskIfPending(WfTask task, int fromStatus, int toStatus) {
+        return taskMapper.markTaskIfPending(task.getId(), fromStatus, toStatus,
+                task.getComment(), task.getOperateBy(), task.getOperateTime());
+    }
+
+    @Override
     public List<WfTask> listTasks(Long instanceId) {
         List<WfTask> tasks = taskMapper.selectList(Wrappers.<WfTask>lambdaQuery()
                 .eq(WfTask::getInstanceId, instanceId)

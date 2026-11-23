@@ -134,9 +134,22 @@ public class InMemoryWfStore implements WfStore {
         if (task.getOperateTime() != null) {
             existing.setOperateTime(task.getOperateTime());
         }
+    }
+
+    @Override
+    public int updateTaskIfPending(WfTask task, int fromStatus, int toStatus) {
+        WfTask existing = tasks.get(task.getId());
+        if (existing == null || existing.getStatus() != fromStatus) {
+            return 0;
+        }
+        existing.setStatus(toStatus);
+        existing.setComment(task.getComment());
+        existing.setOperateBy(task.getOperateBy());
+        existing.setOperateTime(task.getOperateTime());
         if (task.getRemindCount() != null) {
             existing.setRemindCount(task.getRemindCount());
         }
+        return 1;
     }
 
     @Override

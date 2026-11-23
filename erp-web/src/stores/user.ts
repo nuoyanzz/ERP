@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import request from '@/utils/request'
 import type { LoginVO } from '@/api/auth'
 
-interface MenuNode {
+export interface MenuNode {
   id: number
   parentId: number
   menuName: string
@@ -12,6 +12,7 @@ interface MenuNode {
   component: string | null
   icon: string | null
   sortNo: number
+  visible: number
   children?: MenuNode[]
 }
 

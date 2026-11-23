@@ -257,17 +257,15 @@ public class IcCheckServiceImpl implements IcCheckService {
             voucherId = voucherService.generateBizVoucher(VOUCHER_BIZ_TYPE, check.getCheckDate(),
                     "库存盘点 " + check.getCheckNo(), lines);
         }
-        IcCheck update = new IcCheck();
-        update.setId(id);
-        update.setStatus(IcCheck.STATUS_AUDITED);
-        update.setGainQty(totalGain);
-        update.setLossQty(totalLoss);
-        update.setGainAmount(totalGainAmount);
-        update.setLossAmount(totalLossAmount);
-        update.setVoucherId(voucherId);
-        update.setAuditBy(SecurityUtils.getCurrentUserId());
-        update.setAuditTime(LocalDateTime.now());
-        checkMapper.updateById(update);
+        // 条件更新：只有从 DRAFT 改为 AUDITED 的那一次才生效，
+        // 阻止并发请求重复过账（重复调整库存、重复生成凭证）。
+        int rows = checkMapper.markAuditedIfStatus(id,
+                IcCheck.STATUS_DRAFT, IcCheck.STATUS_AUDITED,
+                totalGain, totalLoss, totalGainAmount, totalLossAmount,
+                voucherId, SecurityUtils.getCurrentUserId(), LocalDateTime.now());
+        if (rows == 0) {
+            throw new BizException("盘点单已被他人审核或状态已变更");
+        }
     }
 
     /**
